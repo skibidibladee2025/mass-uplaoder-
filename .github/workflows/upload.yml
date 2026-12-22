@@ -1,0 +1,69 @@
+name: TikTok to YouTube Shorts
+
+on:
+  workflow_dispatch:
+    inputs:
+      tiktok_urls:
+        description: "Optional direct TikTok URL(s) (leave blank to pop from queue.txt)"
+        required: false
+        type: string
+      max_uploads:
+        description: "How many queued videos to upload in this run"
+        required: false
+        default: "1"
+        type: string
+      privacy_status:
+        description: "YouTube visibility"
+        required: true
+        default: "public"
+        type: choice
+        options:
+          - public
+          - unlisted
+          - private
+  schedule:
+    # Every 4 hours UTC (stays well under YouTube's 10,000 daily quota at 1 per run)
+    - cron: "0 */4 * * *"
+
+permissions:
+  contents: write
+
+jobs:
+  transfer:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install FFmpeg and dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+          pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Download from TikTok and Upload to YouTube
+        env:
+          YOUTUBE_CLIENT_ID: ${{ secrets.YOUTUBE_CLIENT_ID }}
+          YOUTUBE_CLIENT_SECRET: ${{ secrets.YOUTUBE_CLIENT_SECRET }}
+          YOUTUBE_REFRESH_TOKEN: ${{ secrets.YOUTUBE_REFRESH_TOKEN }}
+          TIKTOK_URLS: ${{ github.event.inputs.tiktok_urls }}
+          MAX_UPLOADS: ${{ github.event.inputs.max_uploads }}
+          PRIVACY_STATUS: ${{ github.event.inputs.privacy_status }}
+        run: python upload_shorts.py
+
+      - name: Commit updated queue.txt
+        if: success() && github.event.inputs.tiktok_urls == ''
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if ! git diff --quiet queue.txt; then
+            git add queue.txt
+            git commit -m "chore: remove uploaded TikTok URL from queue"
+            git push
+          fi
